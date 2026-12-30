@@ -77,6 +77,8 @@ def resolve_kconfig(
                 )
             elif val.startswith('"'):
                 ext_lines.append(f"config {sym}\n\tstring\n\tdefault {val}\n")
+            elif val.startswith(("0x", "0X")):
+                ext_lines.append(f"config {sym}\n\thex\n\tdefault {val}\n")
             else:
                 ext_lines.append(f"config {sym}\n\tint\n\tdefault {val}\n")
         ext_kconfig.write_text("\n".join(ext_lines), encoding="utf-8")
@@ -144,14 +146,13 @@ def write_ddk_autoconf(out_path: Path, resolved: dict, module_syms: set, overrid
 
 
 def write_grep_defines(out_path: Path, kernel_src: Path):
+    # Exact 5 feature_grep_map entries from MiCode wlan_qcacld3_modules.bzl (aurora-u-oss)
     feature_grep_map = [
         ("nl80211_validate_key_link_id", "net/wireless/nl80211.c", "CFG80211_MLO_KEY_OPERATION_SUPPORT"),
         ("struct link_station_parameters", "include/net/cfg80211.h", "CFG80211_LINK_STA_PARAMS_PRESENT"),
         ("NL80211_EXT_FEATURE_PUNCT", "include/uapi/linux/nl80211.h", "NL80211_EXT_FEATURE_PUNCT_SUPPORT"),
         ("unsigned int link_id, u16 punct_bitmap", "include/net/cfg80211.h", "CFG80211_RU_PUNCT_NOTIFY"),
         ("NL80211_EXT_FEATURE_AUTH_AND_DEAUTH_RANDOM_TA", "include/uapi/linux/nl80211.h", "CFG80211_EXT_FEATURE_AUTH_AND_DEAUTH_RANDOM_TA"),
-        ("NL80211_CMD_SET_TID_TO_LINK_MAPPING", "include/uapi/linux/nl80211.h", "WLAN_FEATURE_11BE_MLO_TTLM"),
-        ("IEEE80211_CHANCTX_CHANGE_PUNCTURING", "include/net/mac80211.h", "CFG80211_RU_PUNC_CHANDEF"),
     ]
     lines = ["/* Auto-generated grep_defines.h */"]
     for pattern, relfile, flag in feature_grep_map:

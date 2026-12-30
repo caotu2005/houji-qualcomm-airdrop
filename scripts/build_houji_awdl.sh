@@ -53,7 +53,8 @@ ln -sfn ../fw-api "$WORK_DIR/src/mi-wlan/qcacld-3.0/api"
 sed -i 's|^SUBLEVEL = .*|SUBLEVEL = 68|' "$WORK_DIR/src/kernel-msm/Makefile"
 
 # Xiaomi MiCode strips proprietary driver dirs (e.g. drivers/misc/hwid) while leaving source "..." in Kconfig.
-# Automatically comment out any missing Kconfig source directives so olddefconfig / prepare succeed cleanly!
+# Automatically comment out any literal missing Kconfig source directives (NEVER touch variable paths with '$',
+# such as arch/$(SRCARCH)/Kconfig or $(KCONFIG_EXT_PREFIX)Kconfig.ext!) so olddefconfig / modules_prepare succeed!
 python3 - "$WORK_DIR/src/kernel-msm" << 'PYEOF'
 import re, sys
 from pathlib import Path
@@ -67,7 +68,8 @@ for kc in root.rglob("Kconfig*"):
     changed = False
     for line in txt.splitlines(True):
         m = re.match(r'^(\s*source\s+["\']?)([^"\'\s]+)(["\']?\s*)$', line)
-        if m and not (root / m.group(2)).exists():
+        if m and "$" not in m.group(2) and not (root / m.group(2)).exists():
+            print(f"  stubbed missing Kconfig: {kc.relative_to(root)} -> {m.group(2)}")
             out.append(f"# houji-stubbed missing: {line}")
             changed = True
             patched += 1
@@ -109,17 +111,29 @@ make -C "$WORK_DIR/src/kernel-msm" O="$KBUILD_OUT" \
   HOSTCC=gcc HOSTCXX=g++ \
   olddefconfig
 
+# Fast fail if critical ABI/arch configs were ever dropped during olddefconfig
+for sym in CONFIG_64BIT=y CONFIG_ARM64=y CONFIG_CFG80211=m CONFIG_NL80211_TESTMODE=y CONFIG_MODVERSIONS=y CONFIG_CFI_CLANG=y CONFIG_LTO_NONE=y; do
+  if ! grep -q "^${sym}$" "$KBUILD_OUT/.config"; then
+    echo "FATAL: Required kernel config missing after olddefconfig: $sym"
+    exit 1
+  fi
+done
+
 make -C "$WORK_DIR/src/kernel-msm" O="$KBUILD_OUT" -j"$JOBS" \
   ARCH=arm64 LLVM=1 LLVM_IAS=1 LOCALVERSION="" \
   HOSTCC=gcc HOSTCXX=g++ \
   modules_prepare
 
-"$CC" -E -P -D__KERNEL__ -D__ASSEMBLY__ -DLINKER_SCRIPT \
-  -I"$WORK_DIR/src/kernel-msm/arch/arm64/include" -I"$KBUILD_OUT/arch/arm64/include/generated" \
-  -I"$WORK_DIR/src/kernel-msm/include" -I"$KBUILD_OUT/include" \
-  -include "$WORK_DIR/src/kernel-msm/include/linux/kconfig.h" \
-  "$WORK_DIR/src/kernel-msm/scripts/module.lds.S" \
-  -o "$KBUILD_OUT/scripts/module.lds"
+echo "Prepared kernelrelease: $(cat "$KBUILD_OUT/include/generated/utsrelease.h")"
+
+if [[ ! -f "$KBUILD_OUT/scripts/module.lds" ]]; then
+  "$CC" -E -P -D__KERNEL__ -D__ASSEMBLY__ -DLINKER_SCRIPT \
+    -I"$WORK_DIR/src/kernel-msm/arch/arm64/include" -I"$KBUILD_OUT/arch/arm64/include/generated" \
+    -I"$WORK_DIR/src/kernel-msm/include" -I"$KBUILD_OUT/include" \
+    -include "$WORK_DIR/src/kernel-msm/include/linux/kconfig.h" \
+    "$WORK_DIR/src/kernel-msm/scripts/module.lds.S" \
+    -o "$KBUILD_OUT/scripts/module.lds"
+fi
 
 # Populate exact Module.symvers extracted from live Xiaomi 14 stock qca_cld3_kiwi_v2.ko
 python3 - "$REPO_ROOT/stock-artifacts/Module.symvers" "$KBUILD_OUT/Module.symvers" << 'PYEOF'
@@ -195,68 +209,59 @@ if [[ "${BUILD_AWDL:-1}" == "1" ]]; then
   ln -sfn ../qca-wifi-host-cmn "$AWDL_SRC/qcacld-3.0/cmn"
   ln -sfn ../fw-api "$AWDL_SRC/qcacld-3.0/api"
 
-  git -C "$AWDL_SRC/qcacld-3.0" apply "$REPO_ROOT/patches/0001-qcacld-3.0-sm8650-houji-concurrent-awdl.patch"
-  git -C "$AWDL_SRC/qca-wifi-host-cmn" apply "$REPO_ROOT/patches/0002-qca-wifi-host-cmn-kiwi-awdl-mon-coexist.patch"
+  git -C "$AWDL_SRC" apply --directory=qcacld-3.0 "$REPO_ROOT/patches/0001-qcacld-3.0-sm8650-houji-concurrent-awdl.patch"
+  git -C "$AWDL_SRC" apply --directory=qca-wifi-host-cmn "$REPO_ROOT/patches/0002-qca-wifi-host-cmn-kiwi-awdl-mon-coexist.patch"
 
   build_variant awdl "$AWDL_SRC" \
     "$OUT_DIR/qca_cld3_kiwi_v2-awdl.ko" \
     "$OUT_DIR/awdl_abi_report.json"
 fi
 
-# 6. Package ready-to-flash KernelSU-Next / Magisk module ZIP (bundles prebuilt owly + airdropd/ctl!)
+# 6. Package ready-to-flash KernelSU-Next / Magisk module ZIP (bundles prebuilt owly + airdropd/ctl + service.sh!)
 if [[ "${PACKAGE_ZIP:-1}" == "1" && -f "$OUT_DIR/qca_cld3_kiwi_v2-awdl.ko" ]]; then
   echo "[6/6] Packaging houji-airdrop-ksu-v1.0.0.zip..."
   PKG_DIR="$WORK_DIR/ksu-pkg"
   rm -rf "$PKG_DIR"
-  mkdir -p "$PKG_DIR/META-INF/com/google/android" "$PKG_DIR/bin" "$PKG_DIR/ko"
+  mkdir -p "$PKG_DIR/META-INF/com/google/android" "$PKG_DIR/bin"
 
-  # Fetch upstream static owly-aarch64-musl + airdropd/airdropctl/sepolicy from Th0rgal/qualcomm-airdrop
+  # Fetch upstream static owly-aarch64-musl + airdropd/airdropctl/service.sh/sepolicy from Th0rgal/qualcomm-airdrop
   curl -fSL "https://github.com/Th0rgal/qualcomm-airdrop/releases/download/v1.0.0/owly-aarch64-musl" \
     -o "$PKG_DIR/bin/owly"
   curl -fSL "https://raw.githubusercontent.com/Th0rgal/qualcomm-airdrop/main/magisk-module/bin/airdropd" \
     -o "$PKG_DIR/bin/airdropd"
   curl -fSL "https://raw.githubusercontent.com/Th0rgal/qualcomm-airdrop/main/magisk-module/bin/airdropctl" \
     -o "$PKG_DIR/bin/airdropctl"
+  curl -fSL "https://raw.githubusercontent.com/Th0rgal/qualcomm-airdrop/main/magisk-module/service.sh" \
+    -o "$PKG_DIR/service.sh"
   curl -fSL "https://raw.githubusercontent.com/Th0rgal/qualcomm-airdrop/main/magisk-module/sepolicy.rule" \
     -o "$PKG_DIR/sepolicy.rule"
   curl -fSL "https://raw.githubusercontent.com/Th0rgal/qualcomm-airdrop/main/magisk-module/META-INF/com/google/android/update-binary" \
     -o "$PKG_DIR/META-INF/com/google/android/update-binary"
   printf '#MAGISK\n' > "$PKG_DIR/META-INF/com/google/android/updater-script"
 
-  # Patch driver name peach_v2 -> kiwi_v2 inside airdropd/airdropctl scripts!
-  sed -i 's/qca_cld3_peach_v2/qca_cld3_kiwi_v2/g' "$PKG_DIR/bin/airdropd" "$PKG_DIR/bin/airdropctl"
-  cp "$OUT_DIR/qca_cld3_kiwi_v2-awdl.ko" "$PKG_DIR/ko/qca_cld3_kiwi_v2-awdl.ko"
-  chmod 755 "$PKG_DIR/bin/owly" "$PKG_DIR/bin/airdropd" "$PKG_DIR/bin/airdropctl"
+  # Patch driver name peach_v2 -> kiwi_v2 and default device name -> Xiaomi 14
+  sed -i 's/qca_cld3_peach_v2/qca_cld3_kiwi_v2/g' "$PKG_DIR/bin/airdropd" "$PKG_DIR/bin/airdropctl" "$PKG_DIR/service.sh"
+  sed -i 's/DEVICE_NAME="Razr 60 Ultra"/DEVICE_NAME="Xiaomi 14"/g' "$PKG_DIR/bin/airdropctl"
+  cp "$OUT_DIR/qca_cld3_kiwi_v2-awdl.ko" "$PKG_DIR/qca_cld3_kiwi_v2-awdl.ko"
+  chmod 755 "$PKG_DIR/bin/owly" "$PKG_DIR/bin/airdropd" "$PKG_DIR/bin/airdropctl" "$PKG_DIR/service.sh"
 
+  # Keep id=razr-airdrop so the companion APK (com.th0rgal.razrairdrop) locates /data/adb/modules/razr-airdrop/bin/airdropctl out of the box!
   cat > "$PKG_DIR/module.prop" << 'EOF'
-id=houji_qualcomm_airdrop
-name=Xiaomi 14 (houji) Qualcomm AirDrop (AWDL)
-version=v1.0.0
+id=razr-airdrop
+name=Xiaomi 14 (houji) — Native AirDrop (AWDL / owly)
+version=v1.0.0-houji
 versionCode=100
 author=HoujiTweak / Th0rgal qualcomm-airdrop
-description=Native bidirectional Apple AirDrop (AWDL) for Xiaomi 14 (SM8650 / WCN7851 kiwi_v2) — RAM-only .ko, stock FW, SELinux Enforcing.
+description=RAM-only concurrent AWDL driver (qca_cld3_kiwi_v2-awdl.ko) + owly + airdropd/airdropctl for Xiaomi 14 (SM8650 / WCN7851). Zero /vendor, /vendor_dlkm, or /boot edits.
 EOF
 
   cat > "$PKG_DIR/customize.sh" << 'EOF'
 #!/system/bin/sh
-ui_print "- Installing Xiaomi 14 (houji) Qualcomm AirDrop (AWDL)"
+ui_print "- Installing Xiaomi 14 (houji) Native AirDrop (AWDL / owly)"
 set_perm_recursive "$MODPATH/bin" 0 0 0755 0755
-set_perm "$MODPATH/ko/qca_cld3_kiwi_v2-awdl.ko" 0 0 0644
+set_perm "$MODPATH/qca_cld3_kiwi_v2-awdl.ko" 0 0 0644
 set_perm "$MODPATH/service.sh" 0 0 0755
 EOF
-
-  cat > "$PKG_DIR/service.sh" << 'EOF'
-#!/system/bin/sh
-MODDIR=${0%/*}
-while [ "$(getprop sys.boot_completed)" != "1" ]; do sleep 2; done
-sleep 10
-# Link binaries into /data/local/tmp/airdrop for airdropctl / companion APK
-mkdir -p /data/adb/houji-airdrop/bin /data/adb/houji-airdrop/ko
-cp -f "$MODDIR/bin/"* /data/adb/houji-airdrop/bin/
-cp -f "$MODDIR/ko/qca_cld3_kiwi_v2-awdl.ko" /data/adb/houji-airdrop/ko/
-chmod 755 /data/adb/houji-airdrop/bin/*
-EOF
-  chmod 755 "$PKG_DIR/service.sh"
 
   (cd "$PKG_DIR" && zip -qr "$OUT_DIR/houji-airdrop-ksu-v1.0.0.zip" .)
 fi
