@@ -6,7 +6,7 @@ on:
       build_baseline:
         description: "Also build Gate 1 unpatched baseline .ko for ABI comparison"
         required: false
-        default: "1"
+        default: "0"
   push:
     branches: [ main ]
 
@@ -33,7 +33,7 @@ jobs:
 
       - name: Build qca_cld3_kiwi_v2-awdl.ko & KernelSU-Next ZIP
         env:
-          BUILD_BASELINE: ${{ github.event.inputs.build_baseline || '1' }}
+          BUILD_BASELINE: ${{ github.event.inputs.build_baseline || '0' }}
           BUILD_AWDL: "1"
           PACKAGE_ZIP: "1"
         run: |

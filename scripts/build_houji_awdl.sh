@@ -96,6 +96,10 @@ for frag in \
 done
 sed -i 's|^CONFIG_LOCALVERSION_AUTO=y|# CONFIG_LOCALVERSION_AUTO is not set|' "$KBUILD_OUT/.config"
 sed -i 's|^CONFIG_MODULE_SIG_ALL=y|# CONFIG_MODULE_SIG_ALL is not set|' "$KBUILD_OUT/.config"
+sed -i 's|^CONFIG_HEADERS_INSTALL=y|# CONFIG_HEADERS_INSTALL is not set|' "$KBUILD_OUT/.config"
+sed -i 's|^CONFIG_UAPI_HEADER_TEST=y|# CONFIG_UAPI_HEADER_TEST is not set|' "$KBUILD_OUT/.config"
+sed -i 's|^CONFIG_DEBUG_INFO_BTF=y|# CONFIG_DEBUG_INFO_BTF is not set|' "$KBUILD_OUT/.config"
+sed -i 's|^CONFIG_DEBUG_INFO_BTF_MODULES=y|# CONFIG_DEBUG_INFO_BTF_MODULES is not set|' "$KBUILD_OUT/.config"
 sed -i 's|^CONFIG_UNUSED_KSYMS_WHITELIST=.*|CONFIG_UNUSED_KSYMS_WHITELIST=""|' "$KBUILD_OUT/.config"
 sed -i 's|^CONFIG_TRIM_UNUSED_KSYMS=y|# CONFIG_TRIM_UNUSED_KSYMS is not set|' "$KBUILD_OUT/.config"
 printf '%s\n' '-android14-11-maybe-dirty' > "$KBUILD_OUT/localversion-android"
@@ -105,10 +109,10 @@ make -C "$WORK_DIR/src/kernel-msm" O="$KBUILD_OUT" \
   HOSTCC=gcc HOSTCXX=g++ \
   olddefconfig
 
-make -k -C "$WORK_DIR/src/kernel-msm" O="$KBUILD_OUT" -j"$JOBS" \
+make -C "$WORK_DIR/src/kernel-msm" O="$KBUILD_OUT" -j"$JOBS" \
   ARCH=arm64 LLVM=1 LLVM_IAS=1 LOCALVERSION="" \
   HOSTCC=gcc HOSTCXX=g++ \
-  prepare scripts || true
+  modules_prepare
 
 "$CC" -E -P -D__KERNEL__ -D__ASSEMBLY__ -DLINKER_SCRIPT \
   -I"$WORK_DIR/src/kernel-msm/arch/arm64/include" -I"$KBUILD_OUT/arch/arm64/include/generated" \
