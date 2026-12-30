@@ -13,31 +13,23 @@ JOBS="${JOBS:-$(nproc)}"
 
 mkdir -p "$WORK_DIR/src" "$WORK_DIR/toolchains" "$WORK_DIR/kbuild-out" "$OUT_DIR"
 
-# 1. Fetch exact AOSP clang-r487747c (17.0.2 — matches Xiaomi 14 stock_kiwi_v2.ko & 6.1.157-android14-Wild!)
+# 1. Fetch exact AOSP clang-r487747c (17.0.2) via reliable GitLab/GitHub mirrors (avoids android.googlesource.com 503!)
 CLANG_DIR="$WORK_DIR/toolchains/clang-r487747c"
-BT_DIR="$WORK_DIR/toolchains/build-tools"
-PBT_DIR="$WORK_DIR/toolchains/plat-build-tools"
 
 if [[ ! -x "$CLANG_DIR/bin/clang" ]]; then
   echo "[1/6] Fetching AOSP clang-r487747c (17.0.2)..."
-  mkdir -p "$CLANG_DIR"
-  curl -fSL "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main-kernel-build-2023/clang-r487747c.tar.gz" \
-    | tar -xz -C "$CLANG_DIR"
+  rm -rf "$CLANG_DIR"
+  git clone --depth 1 --branch 13.0 \
+    "https://gitlab.com/crdroidandroid/android_prebuilts_clang_host_linux-x86_clang-r487747c.git" \
+    "$CLANG_DIR" \
+  || git clone --depth 1 \
+    "https://github.com/Arman-ATI/prebuilts_clang_host_linux-x86_clang-r487747c.git" \
+    "$CLANG_DIR" \
+  || (mkdir -p "$CLANG_DIR" && curl --retry 5 --retry-delay 5 -fSL \
+      "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main-kernel-build-2023/clang-r487747c.tar.gz" \
+      | tar -xz -C "$CLANG_DIR")
 fi
-if [[ ! -d "$BT_DIR/include" ]]; then
-  echo "[1/6] Fetching AOSP kernel build-tools..."
-  mkdir -p "$BT_DIR"
-  curl -fSL "https://android.googlesource.com/kernel/prebuilts/build-tools/+archive/refs/heads/main/linux-x86.tar.gz" \
-    | tar -xz -C "$BT_DIR"
-fi
-if [[ ! -x "$PBT_DIR/bin/bison" ]]; then
-  echo "[1/6] Fetching AOSP platform build-tools (bison/m4)..."
-  mkdir -p "$PBT_DIR/share/bison"
-  curl -fSL "https://android.googlesource.com/platform/prebuilts/build-tools/+archive/refs/heads/main-kernel-build-2023/linux-x86.tar.gz" \
-    | tar -xz -C "$PBT_DIR"
-  curl -fSL "https://android.googlesource.com/platform/prebuilts/build-tools/+archive/refs/heads/main-kernel-build-2023/common/bison.tar.gz" \
-    | tar -xz -C "$PBT_DIR/share/bison"
-fi
+"$CLANG_DIR/bin/clang" --version | head -n 2
 
 # 2. Clone Xiaomi SM8650 (houji/aurora/pineapple) open-source kernel, WLAN & CLO dataipa headers
 echo "[2/6] Cloning MiCode SM8650 kernel, WLAN (kiwi_v2) and CLO dataipa headers..."
@@ -62,10 +54,7 @@ sed -i 's|^SUBLEVEL = .*|SUBLEVEL = 68|' "$WORK_DIR/src/kernel-msm/Makefile"
 
 # 3. Prepare kernel build output directory matching exact Xiaomi 14 ABI
 echo "[3/6] Preparing Linux 6.1.68 GKI + Xiaomi pineapple vendor kbuild environment..."
-export PATH="$CLANG_DIR/bin:$PBT_DIR/bin:$BT_DIR/bin:$PATH"
-export LD_LIBRARY_PATH="$BT_DIR/lib64:$PBT_DIR/lib64:${LD_LIBRARY_PATH:-}"
-export BISON_PKGDATADIR="$PBT_DIR/share/bison"
-export M4="$PBT_DIR/bin/m4"
+export PATH="$CLANG_DIR/bin:$PATH"
 export CC="$CLANG_DIR/bin/clang"
 export LD="$CLANG_DIR/bin/ld.lld"
 
@@ -87,14 +76,12 @@ printf '%s\n' '-android14-11-maybe-dirty' > "$KBUILD_OUT/localversion-android"
 
 make -C "$WORK_DIR/src/kernel-msm" O="$KBUILD_OUT" \
   ARCH=arm64 LLVM=1 LLVM_IAS=1 LOCALVERSION="" \
-  HOSTCC="$CC" HOSTCFLAGS="-I$BT_DIR/include" \
-  HOSTLDFLAGS="-L$BT_DIR/lib64 -Wl,-rpath,$BT_DIR/lib64" \
+  HOSTCC=gcc HOSTCXX=g++ \
   olddefconfig
 
 make -k -C "$WORK_DIR/src/kernel-msm" O="$KBUILD_OUT" -j"$JOBS" \
   ARCH=arm64 LLVM=1 LLVM_IAS=1 LOCALVERSION="" \
-  HOSTCC="$CC" HOSTCFLAGS="-I$BT_DIR/include" \
-  HOSTLDFLAGS="-L$BT_DIR/lib64 -Wl,-rpath,$BT_DIR/lib64" \
+  HOSTCC=gcc HOSTCXX=g++ \
   prepare scripts || true
 
 "$CC" -E -P -D__KERNEL__ -D__ASSEMBLY__ -DLINKER_SCRIPT \
@@ -142,6 +129,7 @@ build_variant() {
   make -C "$WORK_DIR/src/kernel-msm" O="$KBUILD_OUT" \
     M="$src_root/qcacld-3.0" \
     ARCH=arm64 LLVM=1 LLVM_IAS=1 LOCALVERSION="" \
+    HOSTCC=gcc HOSTCXX=g++ \
     KBUILD_MODPOST_WARN=1 \
     -j"$JOBS" modules
 

@@ -23,13 +23,13 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            bc bison flex libssl-dev libelf-dev python3 curl git zip unzip rsync cpio
+            bc bison flex m4 gcc g++ make libssl-dev libelf-dev zlib1g-dev python3 curl git zip unzip rsync cpio
 
       - name: Cache AOSP Clang r487747c & build tools
         uses: actions/cache@v4
         with:
           path: work/toolchains
-          key: aosp-clang-r487747c-v1
+          key: aosp-clang-r487747c-v2
 
       - name: Build qca_cld3_kiwi_v2-awdl.ko & KernelSU-Next ZIP
         env:
