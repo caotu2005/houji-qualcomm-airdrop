@@ -1,5 +1,81 @@
+diff --git a/dp/wifi3.0/monitor/1.0/dp_rx_mon_1.0.h b/dp/wifi3.0/monitor/1.0/dp_rx_mon_1.0.h
+index 9829c05..7a40ea9 100644
+--- a/dp/wifi3.0/monitor/1.0/dp_rx_mon_1.0.h
++++ b/dp/wifi3.0/monitor/1.0/dp_rx_mon_1.0.h
+@@ -180,15 +180,25 @@ dp_rx_mon_link_desc_return(struct dp_pdev *dp_pdev,
+ }
+ #endif
+ 
++extern bool hdd_awdl_mon_coexist_owned(void);
++
++static inline uint16_t dp_rx_mon_awdl_tlv_size(struct dp_soc *soc)
++{
++	return hdd_awdl_mon_coexist_owned() ?
++		soc->rx_pkt_tlv_size : soc->rx_mon_pkt_tlv_size;
++}
++
+ #if defined(WLAN_MAX_PDEVS) && (WLAN_MAX_PDEVS == 1)
+ static inline uint16_t dp_rx_mon_get_rx_pkt_tlv_size(struct dp_soc *soc)
+ {
++	if (hdd_awdl_mon_coexist_owned())
++		return soc->rx_pkt_tlv_size;
+ 	return soc->curr_rx_pkt_tlv_size;
+ }
+ #else
+ static inline uint16_t dp_rx_mon_get_rx_pkt_tlv_size(struct dp_soc *soc)
+ {
+-	return soc->rx_mon_pkt_tlv_size;
++	return dp_rx_mon_awdl_tlv_size(soc);
+ }
+ #endif
+ 
+@@ -207,7 +217,7 @@ static inline void dp_mon_adjust_frag_len(struct dp_soc *soc,
+ 					  uint32_t *frag_len,
+ 					  uint16_t l2_hdr_pad)
+ {
+-	uint32_t rx_pkt_tlv_len = soc->rx_mon_pkt_tlv_size;
++	uint32_t rx_pkt_tlv_len = dp_rx_mon_awdl_tlv_size(soc);
+ 
+ 	if (*total_len >= (RX_MONITOR_BUFFER_SIZE - rx_pkt_tlv_len)) {
+ 		*frag_len = RX_MONITOR_BUFFER_SIZE - rx_pkt_tlv_len -
+@@ -429,7 +439,7 @@ dp_rx_mon_parse_desc_buffer(struct dp_soc *dp_soc,
+ {
+ 	struct hal_rx_mon_dest_buf_info frame_info;
+ 	uint16_t tot_payload_len =
+-			RX_MONITOR_BUFFER_SIZE - dp_soc->rx_mon_pkt_tlv_size;
++			RX_MONITOR_BUFFER_SIZE - dp_rx_mon_awdl_tlv_size(dp_soc);
+ 
+ 	if (msdu_info->msdu_flags & HAL_MSDU_F_MSDU_CONTINUATION) {
+ 		/* First buffer of MSDU */
+@@ -589,7 +599,7 @@ QDF_STATUS dp_rx_mon_add_msdu_to_list(struct dp_soc *soc, qdf_nbuf_t *head_msdu,
+ 	num_frags = qdf_nbuf_get_nr_frags(msdu_curr);
+ 	if (num_frags < QDF_NBUF_MAX_FRAGS) {
+ 		qdf_nbuf_add_rx_frag(rx_desc_tlv, msdu_curr,
+-				     soc->rx_mon_pkt_tlv_size,
++				     dp_rx_mon_awdl_tlv_size(soc),
+ 				     frag_len + l2_hdr_offset,
+ 				     RX_MONITOR_BUFFER_SIZE,
+ 				     false);
+@@ -604,7 +614,7 @@ QDF_STATUS dp_rx_mon_add_msdu_to_list(struct dp_soc *soc, qdf_nbuf_t *head_msdu,
+ 	    != QDF_STATUS_SUCCESS)
+ 		return QDF_STATUS_E_FAILURE;
+ 
+-	qdf_nbuf_add_rx_frag(rx_desc_tlv, msdu_curr, soc->rx_mon_pkt_tlv_size,
++	qdf_nbuf_add_rx_frag(rx_desc_tlv, msdu_curr, dp_rx_mon_awdl_tlv_size(soc),
+ 			     frag_len + l2_hdr_offset, RX_MONITOR_BUFFER_SIZE,
+ 			     false);
+ 
+@@ -664,7 +674,7 @@ void dp_rx_mon_remove_raw_frame_fcs_len(struct dp_soc *soc,
+ 
+ 	/* Strip FCS_LEN for Raw frame */
+ 	addr = qdf_nbuf_get_frag_addr(*head_msdu, 0);
+-	addr -= soc->rx_mon_pkt_tlv_size;
++	addr -= dp_rx_mon_awdl_tlv_size(soc);
+ 	if (hal_rx_tlv_decap_format_get(soc->hal_soc, addr) ==
+ 		HAL_HW_RX_DECAP_FORMAT_RAW) {
+ 		qdf_nbuf_trim_add_frag_size(*tail_msdu,
 diff --git a/dp/wifi3.0/monitor/1.0/dp_rx_mon_dest_1.0.c b/dp/wifi3.0/monitor/1.0/dp_rx_mon_dest_1.0.c
-index 025c782..45c56e5 100644
+index 025c782..8be5207 100644
 --- a/dp/wifi3.0/monitor/1.0/dp_rx_mon_dest_1.0.c
 +++ b/dp/wifi3.0/monitor/1.0/dp_rx_mon_dest_1.0.c
 @@ -1813,6 +1813,14 @@ dp_rx_mon_restitch_mpdu_from_msdus(struct dp_soc *soc,
@@ -17,11 +93,38 @@ index 025c782..45c56e5 100644
  	rx_desc = qdf_nbuf_data(head_msdu);
  
  	hdr_desc = hal_rx_desc_get_80211_hdr(soc->hal_soc, rx_desc);
+@@ -2072,7 +2080,7 @@ dp_rx_mon_frag_restitch_mpdu_from_msdus(struct dp_soc *soc,
+ 	struct hal_rx_mon_dest_buf_info buf_info;
+ 	uint32_t pad_byte_pholder = 0;
+ 	qdf_nbuf_t msdu_curr;
+-	uint16_t rx_mon_tlv_size = soc->rx_mon_pkt_tlv_size;
++	uint16_t rx_mon_tlv_size = dp_rx_mon_awdl_tlv_size(soc);
+ 	struct dp_mon_pdev *mon_pdev;
+ 
+ 	if (qdf_unlikely(!dp_pdev)) {
+@@ -2214,7 +2222,7 @@ dp_rx_mon_frag_restitch_mpdu_from_msdus(struct dp_soc *soc,
+ 	 *  ------------------------------------------------------------
+ 	 */
+ 	pad_byte_pholder =
+-		(RX_MONITOR_BUFFER_SIZE - soc->rx_mon_pkt_tlv_size) - frag_size;
++		(RX_MONITOR_BUFFER_SIZE - dp_rx_mon_awdl_tlv_size(soc)) - frag_size;
+ 	/* Construct destination address
+ 	 *  --------------------------------------------------------------
+ 	 * | RX_PKT_TLV | L2_HDR_PAD   |   Decap HDR   |      Payload     |
+@@ -2343,7 +2351,7 @@ dp_rx_mon_frag_restitch_mpdu_from_msdus(struct dp_soc *soc,
+ 			 * to accommodate amsdu pad byte
+ 			 */
+ 			pad_byte_pholder =
+-				(RX_MONITOR_BUFFER_SIZE - soc->rx_mon_pkt_tlv_size)
++				(RX_MONITOR_BUFFER_SIZE - dp_rx_mon_awdl_tlv_size(soc))
+ 				- frag_size;
+ 			/*
+ 			 * We will come here only only three condition:
 diff --git a/dp/wifi3.0/monitor/dp_mon_filter.c b/dp/wifi3.0/monitor/dp_mon_filter.c
-index b758db6..d057f50 100644
+index b758db6..57010a8 100644
 --- a/dp/wifi3.0/monitor/dp_mon_filter.c
 +++ b/dp/wifi3.0/monitor/dp_mon_filter.c
-@@ -301,19 +301,82 @@ bool dp_mon_is_lpc_mode(struct dp_soc *soc)
+@@ -301,19 +301,81 @@ bool dp_mon_is_lpc_mode(struct dp_soc *soc)
  		return false;
  }
  
@@ -33,8 +136,7 @@ index b758db6..d057f50 100644
 +dp_mon_awdl_preserve_sta_offsets(struct dp_soc *soc,
 +				 struct htt_rx_ring_tlv_filter *filter)
 +{
-+	if (!soc->rx_pkt_tlv_size ||
-+	    soc->rx_pkt_tlv_size != soc->rx_mon_pkt_tlv_size)
++	if (!soc->rx_pkt_tlv_size)
 +		return QDF_STATUS_E_FAILURE;
 +	filter->offset_valid = true;
 +	filter->rx_packet_offset = soc->rx_pkt_tlv_size;
@@ -106,7 +208,7 @@ index b758db6..d057f50 100644
  		dp_mon_filter_info("skip rxdma_buf filter cfg for lpc mode");
  		return QDF_STATUS_SUCCESS;
  	}
-@@ -324,6 +387,35 @@ dp_mon_ht2_rx_ring_cfg(struct dp_soc *soc,
+@@ -324,6 +386,36 @@ dp_mon_ht2_rx_ring_cfg(struct dp_soc *soc,
  	if (srng_type == DP_MON_FILTER_SRNG_TYPE_RXDMA_MONITOR_STATUS)
  		dp_update_num_mac_rings_for_dbs(soc, &max_mac_rings);
  
@@ -133,8 +235,9 @@ index b758db6..d057f50 100644
 +					tlv_filter = &awdl_tlv;
 +				}
 +				max_mac_rings = wlan_cfg_get_num_mac_rings(pdev->wlan_cfg_ctx);
-+				pr_info("AWDLMON: ht2_rx_ring_cfg srng=%d awdl_lmac=%d max_mac=%d rxdma1=%d target=0x%x\n",
-+					srng_type, awdl_lmac, max_mac_rings, soc->wlan_cfg_ctx->rxdma1_enable, target_type);
++				pr_info("AWDLMON: ht2_rx_ring_cfg srng=%d awdl_lmac=%d max_mac=%d rxdma1=%d target=0x%x rx_tlv=%u mon_tlv=%u curr_tlv=%u\n",
++					srng_type, awdl_lmac, max_mac_rings, soc->wlan_cfg_ctx->rxdma1_enable, target_type,
++					soc->rx_pkt_tlv_size, soc->rx_mon_pkt_tlv_size, soc->curr_rx_pkt_tlv_size);
 +			}
 +		}
 +	}
