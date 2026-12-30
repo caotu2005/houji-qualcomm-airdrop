@@ -1,0 +1,51 @@
+name: Build Xiaomi 14 (houji) Qualcomm AirDrop Module
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_baseline:
+        description: "Also build Gate 1 unpatched baseline .ko for ABI comparison"
+        required: false
+        default: "1"
+  push:
+    branches: [ main ]
+
+jobs:
+  build-houji-awdl:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install host build packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            bc bison flex libssl-dev libelf-dev python3 curl git zip unzip rsync cpio
+
+      - name: Cache AOSP Clang r487747c & build tools
+        uses: actions/cache@v4
+        with:
+          path: work/toolchains
+          key: aosp-clang-r487747c-v1
+
+      - name: Build qca_cld3_kiwi_v2-awdl.ko & KernelSU-Next ZIP
+        env:
+          BUILD_BASELINE: ${{ github.event.inputs.build_baseline || '1' }}
+          BUILD_AWDL: "1"
+          PACKAGE_ZIP: "1"
+        run: |
+          chmod +x scripts/build_houji_awdl.sh scripts/gen_houji_kbuild.py scripts/verify_houji_abi.py
+          ./scripts/build_houji_awdl.sh
+
+      - name: Upload built .ko, KernelSU ZIP & ABI verification reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: houji-qualcomm-airdrop-v1.0.0
+          path: |
+            work/out/*.ko
+            work/out/*.zip
+            work/out/*_abi_report.json
+          retention-days: 30

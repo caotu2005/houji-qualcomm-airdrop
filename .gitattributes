@@ -1,0 +1,8 @@
+* text=auto eol=lf
+*.sh text eol=lf
+*.py text eol=lf
+*.patch text eol=lf
+*.yml text eol=lf
+*.config text eol=lf
+*.symvers text eol=lf
+*.ini text eol=lf
