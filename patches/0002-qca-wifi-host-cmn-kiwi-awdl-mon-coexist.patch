@@ -18,7 +18,7 @@ index 025c782..45c56e5 100644
  
  	hdr_desc = hal_rx_desc_get_80211_hdr(soc->hal_soc, rx_desc);
 diff --git a/dp/wifi3.0/monitor/dp_mon_filter.c b/dp/wifi3.0/monitor/dp_mon_filter.c
-index b758db6..4df463b 100644
+index b758db6..c54a21d 100644
 --- a/dp/wifi3.0/monitor/dp_mon_filter.c
 +++ b/dp/wifi3.0/monitor/dp_mon_filter.c
 @@ -301,16 +301,74 @@ bool dp_mon_is_lpc_mode(struct dp_soc *soc)
@@ -106,7 +106,7 @@ index b758db6..4df463b 100644
 +		struct dp_mon_pdev *mon_pdev = pdev->monitor_pdev;
 +		struct dp_vdev *vdev;
 +
-+		if ((soc->mon_flags & QDF_MONITOR_FLAG_OTHER_BSS) && mon_pdev) {
++		if (mon_pdev) {
 +			vdev = READ_ONCE(mon_pdev->mvdev);
 +			if (vdev) {
 +				awdl_lmac = READ_ONCE(vdev->lmac_id);

@@ -67,10 +67,10 @@ index 0000000..dc45f1b
 +#endif /* _WLAN_AWDL_API_H_ */
 diff --git a/core/hdd/src/wlan_hdd_awdl.h b/core/hdd/src/wlan_hdd_awdl.h
 new file mode 100644
-index 0000000..9eb7c39
+index 0000000..e3e1df0
 --- /dev/null
 +++ b/core/hdd/src/wlan_hdd_awdl.h
-@@ -0,0 +1,552 @@
+@@ -0,0 +1,540 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +/*
 + * Concurrent SM8750 peach_v2 AWDL controller for awdlmon0 + NDI vdev.
@@ -89,7 +89,6 @@ index 0000000..9eb7c39
 +static struct hdd_adapter *hdd_awdl_mon_adapter;
 +static bool hdd_awdl_enabled;
 +static bool hdd_awdl_mon_flags_owned;
-+static uint32_t hdd_awdl_saved_mon_flags;
 +static uint32_t hdd_awdl_freq_mhz = 2437; /* Default AWDL social channel 6 (2.4 GHz DBS with 5 GHz STA) */
 +static uint8_t hdd_awdl_mac_addr[ETH_ALEN] = { 0x02, 0x17, 0xf2, 0x60, 0x00, 0x02 };
 +static bool hdd_awdl_sta_regular_rx = true;
@@ -140,37 +139,26 @@ index 0000000..9eb7c39
 +
 +static int hdd_awdl_set_other_bss_flags(struct hdd_context *hdd_ctx)
 +{
-+	void *soc = cds_get_context(QDF_MODULE_ID_SOC);
-+	cdp_config_param_type value = { 0 };
-+	QDF_STATUS status;
-+
-+	if (!soc)
-+		return -ENODEV;
++	(void)hdd_ctx;
 +	if (hdd_awdl_mon_flags_owned)
 +		return 0;
-+	status = cdp_txrx_get_psoc_param(soc, CDP_MONITOR_FLAG, &value);
-+	if (QDF_IS_STATUS_ERROR(status))
-+		return qdf_status_to_os_return(status);
-+	hdd_awdl_saved_mon_flags = value.cdp_monitor_flag;
++	/* On SM8650 (kiwi_v2), dp_mon already initializes mon_filter_mode to
++	 * MON_FILTER_ALL (PASS | OTHER). Setting hdd_awdl_mon_flags_owned
++	 * activates the STA-coexist native RXDMA filter path in dp_mon_filter.c
++	 * and suppresses STA disconnect in wlan_hdd_add_monitor_check().
++	 */
 +	WRITE_ONCE(hdd_awdl_mon_flags_owned, true);
-+	ucfg_dp_set_mon_conf_flags(hdd_ctx->psoc,
-+				   hdd_awdl_saved_mon_flags |
-+				   QDF_MONITOR_FLAG_OTHER_BSS);
-+	pr_info("AWDLMON: enabled OTHER_BSS saved_flags=0x%x\n",
-+		hdd_awdl_saved_mon_flags);
++	pr_info("AWDLMON: enabled SM8650 kiwi_v2 concurrent monitor coexist\n");
 +	return 0;
 +}
 +
 +static void hdd_awdl_restore_other_bss_flags(struct hdd_context *hdd_ctx)
 +{
++	(void)hdd_ctx;
 +	if (!hdd_awdl_mon_flags_owned)
 +		return;
-+	if (hdd_ctx && hdd_ctx->psoc)
-+		ucfg_dp_set_mon_conf_flags(hdd_ctx->psoc,
-+					   hdd_awdl_saved_mon_flags);
 +	WRITE_ONCE(hdd_awdl_mon_flags_owned, false);
-+	pr_info("AWDLMON: restored mon_flags=0x%x\n",
-+		hdd_awdl_saved_mon_flags);
++	pr_info("AWDLMON: disabled SM8650 kiwi_v2 concurrent monitor coexist\n");
 +}
 +
 +static int hdd_awdl_arm_tx_and_filter(struct hdd_adapter *mon_adapter)
@@ -418,7 +406,7 @@ index 0000000..9eb7c39
 +		goto fail;
 +	}
 +	ret = wlan_hdd_add_monitor_check(hdd_ctx, &mon, "awdlmon0", true,
-+					 NET_NAME_UNKNOWN, false);
++					 NET_NAME_UNKNOWN);
 +	if (ret) {
 +		osif_vdev_sync_trans_stop(sync);
 +		osif_vdev_sync_destroy(sync);
@@ -624,10 +612,10 @@ index 0000000..9eb7c39
 +
 +#endif /* _WLAN_HDD_AWDL_H_ */
 diff --git a/core/hdd/src/wlan_hdd_main.c b/core/hdd/src/wlan_hdd_main.c
-index 847b878..ae5a5f8 100644
+index 847b878..baff80e 100644
 --- a/core/hdd/src/wlan_hdd_main.c
 +++ b/core/hdd/src/wlan_hdd_main.c
-@@ -3147,12 +3147,23 @@ bool hdd_is_valid_mac_address(const uint8_t *mac_addr)
+@@ -3147,12 +3147,24 @@ bool hdd_is_valid_mac_address(const uint8_t *mac_addr)
   *
   * Return: None
   */
@@ -639,6 +627,7 @@ index 847b878..ae5a5f8 100644
 +static void hdd_awdl_on_mon_stop(struct hdd_adapter *adapter);
 +static void hdd_awdl_on_mon_chan(struct hdd_adapter *adapter, uint32_t freq);
 +static void hdd_awdl_on_driver_exit(struct hdd_context *hdd_ctx);
++bool hdd_awdl_mon_coexist_owned(void);
 +#endif
 +
  static void hdd_mon_mode_ether_setup(struct net_device *dev)
@@ -651,7 +640,7 @@ index 847b878..ae5a5f8 100644
  	dev->addr_len           = ETH_ALEN;
  	dev->tx_queue_len       = 1000; /* Ethernet wants good queues */
  	dev->flags              = IFF_BROADCAST|IFF_MULTICAST;
-@@ -3251,6 +3262,7 @@ static int __hdd_mon_open(struct net_device *dev)
+@@ -3251,6 +3263,7 @@ static int __hdd_mon_open(struct net_device *dev)
  		ucfg_dp_bbm_apply_independent_policy(hdd_ctx->psoc, &param);
  		ucfg_dp_set_current_throughput_level(hdd_ctx->psoc,
  						     PLD_BUS_WIDTH_VERY_HIGH);
@@ -659,7 +648,7 @@ index 847b878..ae5a5f8 100644
  	}
  
  	return ret;
-@@ -5496,6 +5508,9 @@ int hdd_stop_no_trans(struct net_device *dev)
+@@ -5496,6 +5509,9 @@ int hdd_stop_no_trans(struct net_device *dev)
  	 * Notice that hdd_stop_adapter is requested not to close the session
  	 * That is intentional to be able to scan if it is a STA/P2P interface
  	 */
@@ -669,7 +658,7 @@ index 847b878..ae5a5f8 100644
  	hdd_stop_adapter(hdd_ctx, adapter);
  
  	/* DeInit the adapter. This ensures datapath cleanup as well */
-@@ -6879,10 +6894,12 @@ static const struct net_device_ops wlan_drv_ops = {
+@@ -6879,10 +6895,12 @@ static const struct net_device_ops wlan_drv_ops = {
  };
  
  #ifdef FEATURE_MONITOR_MODE_SUPPORT
@@ -683,7 +672,7 @@ index 847b878..ae5a5f8 100644
  	.ndo_get_stats = hdd_get_stats,
  };
  
-@@ -10233,6 +10250,8 @@ int wlan_hdd_set_mon_chan(struct hdd_adapter *adapter, qdf_freq_t freq,
+@@ -10233,6 +10251,8 @@ int wlan_hdd_set_mon_chan(struct hdd_adapter *adapter, qdf_freq_t freq,
  				  status);
  
  		adapter->monitor_mode_vdev_up_in_progress = false;
@@ -692,7 +681,7 @@ index 847b878..ae5a5f8 100644
  	}
  
  	return qdf_status_to_os_return(status);
-@@ -11322,6 +11341,9 @@ void hdd_wlan_exit(struct hdd_context *hdd_ctx)
+@@ -11322,6 +11342,9 @@ void hdd_wlan_exit(struct hdd_context *hdd_ctx)
  
  	hdd_enter();
  
@@ -702,7 +691,7 @@ index 847b878..ae5a5f8 100644
  	ucfg_dp_wait_complete_tasks();
  	wlan_hdd_destroy_mib_stats_lock();
  	hdd_debugfs_ini_config_deinit(hdd_ctx);
-@@ -21395,6 +21417,9 @@ void wlan_hdd_del_monitor(struct hdd_context *hdd_ctx,
+@@ -21395,6 +21418,9 @@ void wlan_hdd_del_monitor(struct hdd_context *hdd_ctx,
  			  struct hdd_adapter *adapter, bool rtnl_held)
  {
  	wlan_hdd_release_intf_addr(hdd_ctx, adapter->mac_addr.bytes);
@@ -712,7 +701,7 @@ index 847b878..ae5a5f8 100644
  	hdd_stop_adapter(hdd_ctx, adapter);
  	hdd_close_adapter(hdd_ctx, adapter, true);
  
-@@ -21455,6 +21480,7 @@ wlan_hdd_add_monitor_check(struct hdd_context *hdd_ctx,
+@@ -21455,6 +21481,7 @@ wlan_hdd_add_monitor_check(struct hdd_context *hdd_ctx,
  {
  	struct hdd_adapter *sta_adapter;
  	struct hdd_adapter *mon_adapter;
@@ -720,7 +709,17 @@ index 847b878..ae5a5f8 100644
  	uint8_t num_open_session = 0;
  	QDF_STATUS status;
  	struct hdd_adapter_create_param params = {0};
-@@ -21496,12 +21522,20 @@ wlan_hdd_add_monitor_check(struct hdd_context *hdd_ctx,
+@@ -21476,7 +21503,8 @@ wlan_hdd_add_monitor_check(struct hdd_context *hdd_ctx,
+ 	}
+ 
+ 	if (!ucfg_dp_is_local_pkt_capture_enabled(hdd_ctx->psoc) &&
+-	    ucfg_mlme_is_sta_mon_conc_supported(hdd_ctx->psoc)) {
++	    ucfg_mlme_is_sta_mon_conc_supported(hdd_ctx->psoc) &&
++	    !hdd_awdl_mon_coexist_owned()) {
+ 		num_open_session = policy_mgr_mode_specific_connection_count(
+ 						hdd_ctx->psoc,
+ 						PM_STA_MODE,
+@@ -21496,12 +21524,20 @@ wlan_hdd_add_monitor_check(struct hdd_context *hdd_ctx,
  
  	params.is_add_virtual_iface = 1;
  
@@ -744,7 +743,7 @@ index 847b878..ae5a5f8 100644
  		hdd_err("hdd_open_adapter failed");
  		if (ucfg_pkt_capture_get_mode(hdd_ctx->psoc) !=
  						PACKET_CAPTURE_MODE_DISABLE)
-@@ -21938,3 +21972,7 @@ static const struct kernel_param_ops timer_multiplier_ops = {
+@@ -21938,3 +21974,7 @@ static const struct kernel_param_ops timer_multiplier_ops = {
  };
  
  module_param_cb(timer_multiplier, &timer_multiplier_ops, NULL, 0644);
