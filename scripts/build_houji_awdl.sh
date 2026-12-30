@@ -100,19 +100,18 @@ sed -i 's|^CONFIG_LOCALVERSION_AUTO=y|# CONFIG_LOCALVERSION_AUTO is not set|' "$
 sed -i 's|^CONFIG_MODULE_SIG_ALL=y|# CONFIG_MODULE_SIG_ALL is not set|' "$KBUILD_OUT/.config"
 sed -i 's|^CONFIG_HEADERS_INSTALL=y|# CONFIG_HEADERS_INSTALL is not set|' "$KBUILD_OUT/.config"
 sed -i 's|^CONFIG_UAPI_HEADER_TEST=y|# CONFIG_UAPI_HEADER_TEST is not set|' "$KBUILD_OUT/.config"
-sed -i 's|^CONFIG_DEBUG_INFO_BTF=y|# CONFIG_DEBUG_INFO_BTF is not set|' "$KBUILD_OUT/.config"
-sed -i 's|^CONFIG_DEBUG_INFO_BTF_MODULES=y|# CONFIG_DEBUG_INFO_BTF_MODULES is not set|' "$KBUILD_OUT/.config"
 sed -i 's|^CONFIG_UNUSED_KSYMS_WHITELIST=.*|CONFIG_UNUSED_KSYMS_WHITELIST=""|' "$KBUILD_OUT/.config"
 sed -i 's|^CONFIG_TRIM_UNUSED_KSYMS=y|# CONFIG_TRIM_UNUSED_KSYMS is not set|' "$KBUILD_OUT/.config"
 printf '%s\n' '-android14-11-maybe-dirty' > "$KBUILD_OUT/localversion-android"
 
 make -C "$WORK_DIR/src/kernel-msm" O="$KBUILD_OUT" \
   ARCH=arm64 LLVM=1 LLVM_IAS=1 LOCALVERSION="" \
-  HOSTCC=gcc HOSTCXX=g++ \
+  HOSTCC=gcc HOSTCXX=g++ HOSTLD=ld HOSTAR=ar \
   olddefconfig
 
 # Fast fail if critical ABI/arch configs were ever dropped during olddefconfig
-for sym in CONFIG_64BIT=y CONFIG_ARM64=y CONFIG_CFG80211=m CONFIG_NL80211_TESTMODE=y CONFIG_MODVERSIONS=y CONFIG_CFI_CLANG=y CONFIG_LTO_NONE=y; do
+# (CONFIG_DEBUG_INFO_BTF_MODULES=y is REQUIRED so sizeof(struct module) == 1088 matching stock & Wild kernel!)
+for sym in CONFIG_64BIT=y CONFIG_ARM64=y CONFIG_CFG80211=m CONFIG_NL80211_TESTMODE=y CONFIG_MODVERSIONS=y CONFIG_CFI_CLANG=y CONFIG_LTO_NONE=y CONFIG_DEBUG_INFO_BTF=y CONFIG_DEBUG_INFO_BTF_MODULES=y; do
   if ! grep -q "^${sym}$" "$KBUILD_OUT/.config"; then
     echo "FATAL: Required kernel config missing after olddefconfig: $sym"
     exit 1
@@ -121,7 +120,7 @@ done
 
 make -C "$WORK_DIR/src/kernel-msm" O="$KBUILD_OUT" -j"$JOBS" \
   ARCH=arm64 LLVM=1 LLVM_IAS=1 LOCALVERSION="" \
-  HOSTCC=gcc HOSTCXX=g++ \
+  HOSTCC=gcc HOSTCXX=g++ HOSTLD=ld HOSTAR=ar \
   modules_prepare
 
 echo "Prepared kernelrelease: $(cat "$KBUILD_OUT/include/generated/utsrelease.h")"
@@ -173,7 +172,7 @@ build_variant() {
   make -C "$WORK_DIR/src/kernel-msm" O="$KBUILD_OUT" \
     M="$src_root/qcacld-3.0" \
     ARCH=arm64 LLVM=1 LLVM_IAS=1 LOCALVERSION="" \
-    HOSTCC=gcc HOSTCXX=g++ \
+    HOSTCC=gcc HOSTCXX=g++ HOSTLD=ld HOSTAR=ar \
     KBUILD_MODPOST_WARN=1 \
     -j"$JOBS" modules
 
