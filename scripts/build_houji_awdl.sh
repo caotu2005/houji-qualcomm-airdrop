@@ -52,6 +52,32 @@ ln -sfn ../fw-api "$WORK_DIR/src/mi-wlan/qcacld-3.0/api"
 # Align Makefile SUBLEVEL to 68 so vermagic matches Xiaomi 14 stock 6.1.68-android14-11-maybe-dirty exactly
 sed -i 's|^SUBLEVEL = .*|SUBLEVEL = 68|' "$WORK_DIR/src/kernel-msm/Makefile"
 
+# Xiaomi MiCode strips proprietary driver dirs (e.g. drivers/misc/hwid) while leaving source "..." in Kconfig.
+# Automatically comment out any missing Kconfig source directives so olddefconfig / prepare succeed cleanly!
+python3 - "$WORK_DIR/src/kernel-msm" << 'PYEOF'
+import re, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+patched = 0
+for kc in root.rglob("Kconfig*"):
+    if not kc.is_file():
+        continue
+    txt = kc.read_text(encoding="utf-8", errors="ignore")
+    out = []
+    changed = False
+    for line in txt.splitlines(True):
+        m = re.match(r'^(\s*source\s+["\']?)([^"\'\s]+)(["\']?\s*)$', line)
+        if m and not (root / m.group(2)).exists():
+            out.append(f"# houji-stubbed missing: {line}")
+            changed = True
+            patched += 1
+        else:
+            out.append(line)
+    if changed:
+        kc.write_text("".join(out), encoding="utf-8")
+print(f"Stubbed {patched} missing Xiaomi Kconfig source lines")
+PYEOF
+
 # 3. Prepare kernel build output directory matching exact Xiaomi 14 ABI
 echo "[3/6] Preparing Linux 6.1.68 GKI + Xiaomi pineapple vendor kbuild environment..."
 export PATH="$CLANG_DIR/bin:$PATH"
