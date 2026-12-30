@@ -67,10 +67,10 @@ index 0000000..dc45f1b
 +#endif /* _WLAN_AWDL_API_H_ */
 diff --git a/core/hdd/src/wlan_hdd_awdl.h b/core/hdd/src/wlan_hdd_awdl.h
 new file mode 100644
-index 0000000..e3e1df0
+index 0000000..4512bb0
 --- /dev/null
 +++ b/core/hdd/src/wlan_hdd_awdl.h
-@@ -0,0 +1,540 @@
+@@ -0,0 +1,547 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +/*
 + * Concurrent SM8750 peach_v2 AWDL controller for awdlmon0 + NDI vdev.
@@ -273,6 +273,13 @@ index 0000000..e3e1df0
 +		adapter->dev->mtu = 8192;
 +
 +	freq = READ_ONCE(hdd_awdl_freq_mhz);
++	{
++		struct hdd_station_ctx *sta_ctx =
++			WLAN_HDD_GET_STATION_CTX_PTR(adapter->deflink);
++		if (sta_ctx)
++			sta_ctx->ch_info.phy_mode =
++				hdd_cfg_xlate_to_csr_phy_mode(eHDD_DOT11_MODE_11n);
++	}
 +	ret = wlan_hdd_set_mon_chan(adapter, freq, CH_WIDTH_20MHZ);
 +	if (ret)
 +		pr_err("AWDL: initial set_mon_chan freq=%u failed (%d)\n",
@@ -612,7 +619,7 @@ index 0000000..e3e1df0
 +
 +#endif /* _WLAN_HDD_AWDL_H_ */
 diff --git a/core/hdd/src/wlan_hdd_main.c b/core/hdd/src/wlan_hdd_main.c
-index 847b878..baff80e 100644
+index 847b878..293b651 100644
 --- a/core/hdd/src/wlan_hdd_main.c
 +++ b/core/hdd/src/wlan_hdd_main.c
 @@ -3147,12 +3147,24 @@ bool hdd_is_valid_mac_address(const uint8_t *mac_addr)
@@ -672,7 +679,17 @@ index 847b878..baff80e 100644
  	.ndo_get_stats = hdd_get_stats,
  };
  
-@@ -10233,6 +10251,8 @@ int wlan_hdd_set_mon_chan(struct hdd_adapter *adapter, qdf_freq_t freq,
+@@ -10110,7 +10128,8 @@ int wlan_hdd_set_mon_chan(struct hdd_adapter *adapter, qdf_freq_t freq,
+ 	int ret;
+ 
+ 	if ((hdd_get_conparam() != QDF_GLOBAL_MONITOR_MODE) &&
+-	    (!policy_mgr_is_sta_mon_concurrency(hdd_ctx->psoc))) {
++	    (!policy_mgr_is_sta_mon_concurrency(hdd_ctx->psoc)) &&
++	    !hdd_awdl_mon_coexist_owned()) {
+ 		hdd_err("Not supported, device is not in monitor mode");
+ 		return -EINVAL;
+ 	}
+@@ -10233,6 +10252,8 @@ int wlan_hdd_set_mon_chan(struct hdd_adapter *adapter, qdf_freq_t freq,
  				  status);
  
  		adapter->monitor_mode_vdev_up_in_progress = false;
@@ -681,7 +698,7 @@ index 847b878..baff80e 100644
  	}
  
  	return qdf_status_to_os_return(status);
-@@ -11322,6 +11342,9 @@ void hdd_wlan_exit(struct hdd_context *hdd_ctx)
+@@ -11322,6 +11343,9 @@ void hdd_wlan_exit(struct hdd_context *hdd_ctx)
  
  	hdd_enter();
  
@@ -691,7 +708,7 @@ index 847b878..baff80e 100644
  	ucfg_dp_wait_complete_tasks();
  	wlan_hdd_destroy_mib_stats_lock();
  	hdd_debugfs_ini_config_deinit(hdd_ctx);
-@@ -21395,6 +21418,9 @@ void wlan_hdd_del_monitor(struct hdd_context *hdd_ctx,
+@@ -21395,6 +21419,9 @@ void wlan_hdd_del_monitor(struct hdd_context *hdd_ctx,
  			  struct hdd_adapter *adapter, bool rtnl_held)
  {
  	wlan_hdd_release_intf_addr(hdd_ctx, adapter->mac_addr.bytes);
@@ -701,7 +718,7 @@ index 847b878..baff80e 100644
  	hdd_stop_adapter(hdd_ctx, adapter);
  	hdd_close_adapter(hdd_ctx, adapter, true);
  
-@@ -21455,6 +21481,7 @@ wlan_hdd_add_monitor_check(struct hdd_context *hdd_ctx,
+@@ -21455,6 +21482,7 @@ wlan_hdd_add_monitor_check(struct hdd_context *hdd_ctx,
  {
  	struct hdd_adapter *sta_adapter;
  	struct hdd_adapter *mon_adapter;
@@ -709,7 +726,7 @@ index 847b878..baff80e 100644
  	uint8_t num_open_session = 0;
  	QDF_STATUS status;
  	struct hdd_adapter_create_param params = {0};
-@@ -21476,7 +21503,8 @@ wlan_hdd_add_monitor_check(struct hdd_context *hdd_ctx,
+@@ -21476,7 +21504,8 @@ wlan_hdd_add_monitor_check(struct hdd_context *hdd_ctx,
  	}
  
  	if (!ucfg_dp_is_local_pkt_capture_enabled(hdd_ctx->psoc) &&
@@ -719,7 +736,7 @@ index 847b878..baff80e 100644
  		num_open_session = policy_mgr_mode_specific_connection_count(
  						hdd_ctx->psoc,
  						PM_STA_MODE,
-@@ -21496,12 +21524,20 @@ wlan_hdd_add_monitor_check(struct hdd_context *hdd_ctx,
+@@ -21496,12 +21525,20 @@ wlan_hdd_add_monitor_check(struct hdd_context *hdd_ctx,
  
  	params.is_add_virtual_iface = 1;
  
@@ -743,7 +760,7 @@ index 847b878..baff80e 100644
  		hdd_err("hdd_open_adapter failed");
  		if (ucfg_pkt_capture_get_mode(hdd_ctx->psoc) !=
  						PACKET_CAPTURE_MODE_DISABLE)
-@@ -21938,3 +21974,7 @@ static const struct kernel_param_ops timer_multiplier_ops = {
+@@ -21938,3 +21975,7 @@ static const struct kernel_param_ops timer_multiplier_ops = {
  };
  
  module_param_cb(timer_multiplier, &timer_multiplier_ops, NULL, 0644);
@@ -1853,3 +1870,25 @@ index 9307e74..a40e025 100644
 +
 +#include "wlan_awdl_api.h"
 +#include "wma_awdl_bridge.h"
+diff --git a/core/wma/src/wma_dev_if.c b/core/wma/src/wma_dev_if.c
+index 7364804..baff20b 100644
+--- a/core/wma/src/wma_dev_if.c
++++ b/core/wma/src/wma_dev_if.c
+@@ -26,6 +26,7 @@
+ 
+ #include "wma.h"
+ #include "wma_api.h"
++#include "wlan_awdl_api.h"
+ #include "cds_api.h"
+ #include "wmi_unified_api.h"
+ #include "wlan_qct_sys.h"
+@@ -522,7 +523,8 @@ static QDF_STATUS wma_handle_vdev_detach(tp_wma_handle wma_handle,
+ 	}
+ 
+ 	if ((cds_get_conparam() == QDF_GLOBAL_MONITOR_MODE) ||
+-	    (policy_mgr_is_sta_mon_concurrency(wma_handle->psoc) &&
++	    ((policy_mgr_is_sta_mon_concurrency(wma_handle->psoc) ||
++	      hdd_awdl_mon_coexist_owned()) &&
+ 	    wlan_vdev_mlme_get_opmode(iface->vdev) == QDF_MONITOR_MODE))
+ 		wma_handle_monitor_mode_vdev_detach(wma_handle, vdev_id);
+ 

@@ -18,10 +18,10 @@ index 025c782..45c56e5 100644
  
  	hdr_desc = hal_rx_desc_get_80211_hdr(soc->hal_soc, rx_desc);
 diff --git a/dp/wifi3.0/monitor/dp_mon_filter.c b/dp/wifi3.0/monitor/dp_mon_filter.c
-index b758db6..c54a21d 100644
+index b758db6..d057f50 100644
 --- a/dp/wifi3.0/monitor/dp_mon_filter.c
 +++ b/dp/wifi3.0/monitor/dp_mon_filter.c
-@@ -301,16 +301,74 @@ bool dp_mon_is_lpc_mode(struct dp_soc *soc)
+@@ -301,19 +301,82 @@ bool dp_mon_is_lpc_mode(struct dp_soc *soc)
  		return false;
  }
  
@@ -79,6 +79,10 @@ index b758db6..c54a21d 100644
 +	filter->packet_header = 1;
 +	filter->rx_header_offset = hal_rx_pkt_tlv_offset_get(soc->hal_soc);
 +#endif
++#ifdef CONFIG_WORD_BASED_TLV
++	filter->rx_msdu_end_wmask = hal_rx_msdu_end_wmask_get(soc->hal_soc);
++	filter->rx_mpdu_start_wmask = hal_rx_mpdu_start_wmask_get(soc->hal_soc);
++#endif
 +	return QDF_STATUS_SUCCESS;
 +}
 +
@@ -96,8 +100,13 @@ index b758db6..c54a21d 100644
 +	struct htt_rx_ring_tlv_filter awdl_tlv;
  
  	if (srng_type == DP_MON_FILTER_SRNG_TYPE_RXDMA_BUF &&
- 	    dp_mon_is_lpc_mode(soc)) {
-@@ -324,6 +382,33 @@ dp_mon_ht2_rx_ring_cfg(struct dp_soc *soc,
+-	    dp_mon_is_lpc_mode(soc)) {
++	    dp_mon_is_lpc_mode(soc) &&
++	    !hdd_awdl_mon_coexist_owned()) {
+ 		dp_mon_filter_info("skip rxdma_buf filter cfg for lpc mode");
+ 		return QDF_STATUS_SUCCESS;
+ 	}
+@@ -324,6 +387,35 @@ dp_mon_ht2_rx_ring_cfg(struct dp_soc *soc,
  	if (srng_type == DP_MON_FILTER_SRNG_TYPE_RXDMA_MONITOR_STATUS)
  		dp_update_num_mac_rings_for_dbs(soc, &max_mac_rings);
  
@@ -124,6 +133,8 @@ index b758db6..c54a21d 100644
 +					tlv_filter = &awdl_tlv;
 +				}
 +				max_mac_rings = wlan_cfg_get_num_mac_rings(pdev->wlan_cfg_ctx);
++				pr_info("AWDLMON: ht2_rx_ring_cfg srng=%d awdl_lmac=%d max_mac=%d rxdma1=%d target=0x%x\n",
++					srng_type, awdl_lmac, max_mac_rings, soc->wlan_cfg_ctx->rxdma1_enable, target_type);
 +			}
 +		}
 +	}
@@ -131,7 +142,7 @@ index b758db6..c54a21d 100644
  	dp_mon_filter_info("%pK: srng type %d Max_mac_rings %d ",
  			   soc, srng_type, max_mac_rings);
  
-@@ -338,6 +423,9 @@ dp_mon_ht2_rx_ring_cfg(struct dp_soc *soc,
+@@ -338,6 +430,9 @@ dp_mon_ht2_rx_ring_cfg(struct dp_soc *soc,
  		int hal_ring_type, ring_buf_size;
  		hal_ring_handle_t hal_ring_hdl;
  
@@ -141,7 +152,7 @@ index b758db6..c54a21d 100644
  		switch (srng_type) {
  		case DP_MON_FILTER_SRNG_TYPE_RXDMA_BUF:
  			if (target_type == TARGET_TYPE_QCN9160) {
-@@ -349,6 +437,14 @@ dp_mon_ht2_rx_ring_cfg(struct dp_soc *soc,
+@@ -349,6 +444,14 @@ dp_mon_ht2_rx_ring_cfg(struct dp_soc *soc,
  					pdev->rx_mac_buf_ring[lmac_id].hal_srng;
  				ring_buf_size = RX_DATA_BUFFER_SIZE;
  			}
